@@ -1,0 +1,2 @@
+-keep class com.calculator.vault.data.** { *; }
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod

@@ -1,0 +1,6 @@
+{
+  "name": "آلة حاسبة",
+  "description": "آلة حاسبة بالعمليات الحسابية الأساسية مع مساحة مراسلة خاصة ومشفّرة من طرف إلى طرف خلف رمز سري قابل للتغيير.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

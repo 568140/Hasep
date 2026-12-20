@@ -1,0 +1,440 @@
+{
+  "entities": {
+    "PhoneAccount": {
+      "title": "PhoneAccount",
+      "description": "Phone-number-indexed account keyed solely by SHA-256 hash of normalized E.164 number. Contains zero raw phone number or email PII.",
+      "type": "object",
+      "properties": {
+        "phoneHash": { "type": "string", "pattern": "^[a-f0-9]{64}$", "minLength": 64, "maxLength": 64 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "publicKeySpki": { "type": "string", "minLength": 40, "maxLength": 1024 },
+        "keyFingerprint": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "pinHash": { "type": "string", "minLength": 20, "maxLength": 128 },
+        "pinSalt": { "type": "string", "minLength": 12, "maxLength": 64 },
+        "pinIterations": { "type": "integer", "description": "PBKDF2 iteration count between 100000 and 500000." },
+        "wrappedPrivateKey": { "type": "string", "minLength": 20, "maxLength": 4096 },
+        "wrapIv": { "type": "string", "minLength": 12, "maxLength": 64 },
+        "wrapSalt": { "type": "string", "minLength": 12, "maxLength": 64 },
+        "triggerMode": { "type": "string", "enum": ["equals", "double_equals"] },
+        "autoLockMinutes": { "type": "integer", "description": "Auto-lock inactivity timeout in minutes (0 disables)." },
+        "bio": { "type": "string", "maxLength": 180 },
+        "avatarDataUrl": { "type": "string", "maxLength": 180000 },
+        "isOnline": { "type": "boolean" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "privacySettings": {
+          "type": "object",
+          "description": "Visibility controls for lastSeen, avatar, and bio (everyone | contacts | nobody)."
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "phoneHash",
+        "displayName",
+        "publicKeySpki",
+        "keyFingerprint",
+        "pinHash",
+        "pinSalt",
+        "pinIterations",
+        "wrappedPrivateKey",
+        "wrapIv",
+        "wrapSalt",
+        "triggerMode",
+        "autoLockMinutes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DeviceSession": {
+      "title": "DeviceSession",
+      "description": "Active or revoked browser/device session record under a PhoneAccount.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "deviceLabel": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "revoked": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastSeenAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "deviceLabel", "revoked", "createdAt", "lastSeenAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Encrypted 1:1 or self-notes conversation metadata keyed by SHA-256 phone hashes. Contains no plaintext previews or raw phone PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 160 },
+        "members": { "type": "array", "description": "Strictly 1 SHA-256 phoneHash (self-notes) or 2 phoneHashes (1:1 conversation)." },
+        "isSelf": { "type": "boolean" },
+        "aPhoneHash": { "type": "string", "pattern": "^[a-f0-9]{64}$", "minLength": 64, "maxLength": 64 },
+        "aName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "aPublicKey": { "type": "string", "minLength": 40, "maxLength": 1024 },
+        "aFingerprint": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "bPhoneHash": { "type": "string", "pattern": "^[a-f0-9]{64}$", "minLength": 64, "maxLength": 64 },
+        "bName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "bPublicKey": { "type": "string", "minLength": 40, "maxLength": 1024 },
+        "bFingerprint": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "lastSenderHash": { "type": "string", "pattern": "^[a-f0-9]{64}$", "minLength": 64, "maxLength": 64 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "aLastDeliveredAt": { "type": "string", "format": "date-time" },
+        "bLastDeliveredAt": { "type": "string", "format": "date-time" },
+        "aLastReadAt": { "type": "string", "format": "date-time" },
+        "bLastReadAt": { "type": "string", "format": "date-time" },
+        "aTypingAt": { "type": "string", "format": "date-time" },
+        "bTypingAt": { "type": "string", "format": "date-time" },
+        "aRecordingAt": { "type": "string", "format": "date-time" },
+        "bRecordingAt": { "type": "string", "format": "date-time" },
+        "pinnedMessageIds": { "type": "array", "description": "Up to 5 pinned message IDs (no plaintext)." },
+        "blockedBy": { "type": "array", "description": "Up to 2 member phoneHashes who have blocked the conversation." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "members",
+        "isSelf",
+        "aPhoneHash",
+        "aName",
+        "aPublicKey",
+        "aFingerprint",
+        "bPhoneHash",
+        "bName",
+        "bPublicKey",
+        "bFingerprint",
+        "lastSenderHash",
+        "lastMessageAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EncryptedMessage": {
+      "title": "EncryptedMessage",
+      "description": "End-to-end encrypted AES-GCM-256 message payload; server never sees plaintext.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "senderHash": { "type": "string", "pattern": "^[a-f0-9]{64}$", "minLength": 64, "maxLength": 64 },
+        "ciphertext": { "type": "string", "minLength": 1, "maxLength": 750000 },
+        "iv": { "type": "string", "minLength": 12, "maxLength": 64 },
+        "msgType": { "type": "string", "enum": ["text", "image", "audio", "video", "file", "album", "contact", "location", "sticker"] },
+        "reactions": {
+          "type": "object",
+          "description": "Optional per-member map of phoneHash to compact E2EE reaction string (iv:ciphertext), max 2 entries."
+        },
+        "editedAt": { "type": "string", "format": "date-time" },
+        "deletedForEveryone": { "type": "boolean" },
+        "deletedFor": { "type": "array", "description": "Up to 2 member phoneHashes who deleted this message for themselves." },
+        "listenedBy": { "type": "array", "description": "Up to 2 member phoneHashes who listened to an audio message." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderHash", "ciphertext", "iv", "msgType", "createdAt"]
+    },
+    "CallSignal": {
+      "title": "CallSignal",
+      "description": "E2EE WebRTC direct call signaling document; SDP offer/answer encrypted with conversation AES-GCM-256 key.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "convId": { "type": "string", "maxLength": 160 },
+        "callerHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "calleeHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "callType": { "type": "string", "enum": ["audio", "video"] },
+        "status": { "type": "string", "enum": ["ringing", "accepted", "rejected", "ended", "missed"] },
+        "offerCiphertext": { "type": "string", "maxLength": 64000 },
+        "offerIv": { "type": "string", "maxLength": 64 },
+        "answerCiphertext": { "type": "string", "maxLength": 64000 },
+        "answerIv": { "type": "string", "maxLength": 64 },
+        "endedByHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "durationSec": { "type": "integer", "description": "Connected call duration in seconds (0..86400)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "convId", "callerHash", "calleeHash", "callType", "status", "offerCiphertext", "offerIv", "createdAt", "updatedAt"]
+    },
+    "IceCandidate": {
+      "title": "IceCandidate",
+      "description": "E2EE WebRTC ICE candidate encrypted with conversation AES-GCM-256 key.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "senderHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "role": { "type": "string", "enum": ["caller", "callee"] },
+        "ciphertext": { "type": "string", "maxLength": 8000 },
+        "iv": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderHash", "role", "ciphertext", "iv", "createdAt"]
+    },
+    "StatusUpdate": {
+      "title": "StatusUpdate",
+      "description": "24-hour WhatsApp-style status update (text, compressed image, or small video) with privacy audience snapshot and server expiry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "authorHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "authorAvatar": { "type": "string", "maxLength": 180000 },
+        "kind": { "type": "string", "enum": ["text", "image", "video"] },
+        "text": { "type": "string", "maxLength": 400 },
+        "bgColor": { "type": "string", "maxLength": 24 },
+        "imageDataUrl": { "type": "string", "maxLength": 420000 },
+        "videoDataUrl": { "type": "string", "maxLength": 620000 },
+        "videoMime": { "type": "string", "maxLength": 48 },
+        "videoDurationSec": { "type": "integer", "description": "Video duration in seconds (0..60)." },
+        "caption": { "type": "string", "maxLength": 200 },
+        "privacyMode": { "type": "string", "enum": ["contacts", "except", "only"] },
+        "allowedHashes": { "type": "array", "description": "Bounded snapshot of allowed viewer phone hashes (max 200)." },
+        "excludedHashes": { "type": "array", "description": "Bounded snapshot of excluded viewer phone hashes (max 200)." },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorHash", "authorName", "kind", "createdAt"]
+    },
+    "StatusView": {
+      "title": "StatusView",
+      "description": "Idempotent status view receipt keyed by viewerHash under a status update.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "statusId": { "type": "string", "maxLength": 128 },
+        "viewerHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "viewerName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "viewerAvatar": { "type": "string", "maxLength": 180000 },
+        "viewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "statusId", "viewerHash", "viewerName", "viewedAt"]
+    },
+    "StatusReaction": {
+      "title": "StatusReaction",
+      "description": "Idempotent private emoji reaction keyed by reactorHash under a status update.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "statusId": { "type": "string", "maxLength": 128 },
+        "reactorHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "emoji": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "statusId", "reactorHash", "emoji", "createdAt"]
+    },
+    "StatusSeenMeta": {
+      "title": "StatusSeenMeta",
+      "description": "Per-account cross-device sync map of status IDs viewed by this account in the last 24 hours.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["seen"] },
+        "phoneHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "viewedMap": { "type": "object", "description": "Map of statusId -> viewedAtMs (max 300 entries)." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "phoneHash", "viewedMap", "updatedAt"]
+    },
+    "Group": {
+      "title": "Group",
+      "description": "WhatsApp-style multi-member group chat with admins, member roster, granular permissions, invites, pins, and typing/recording presence. Note: messages are NOT E2EE.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 200 },
+        "avatarDataUrl": { "type": "string", "maxLength": 180000 },
+        "adminHashes": { "type": "array" },
+        "memberHashes": { "type": "array" },
+        "membersMap": { "type": "object" },
+        "onlyAdminsSend": { "type": "boolean" },
+        "onlyAdminsEditInfo": { "type": "boolean" },
+        "onlyAdminsAddMembers": { "type": "boolean" },
+        "requireJoinApproval": { "type": "boolean" },
+        "onlyAdminsPin": { "type": "boolean" },
+        "pinnedMessageIds": { "type": "array" },
+        "inviteCode": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "minLength": 8, "maxLength": 32 },
+        "inviteEnabled": { "type": "boolean" },
+        "memberLastReadMap": { "type": "object" },
+        "lastSenderHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "lastSenderName": { "type": "string", "maxLength": 64 },
+        "lastPreview": { "type": "string", "maxLength": 140 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "typingMap": { "type": "object" },
+        "recordingMap": { "type": "object" },
+        "createdByHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "adminHashes", "memberHashes", "membersMap", "lastSenderHash", "lastMessageAt", "createdByHash", "createdAt", "updatedAt"]
+    },
+    "GroupMessage": {
+      "title": "GroupMessage",
+      "description": "Message inside a WhatsApp-style group chat (stored as structured non-E2EE document in Firestore; 1:1 chats remain E2EE).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "senderHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "msgType": { "type": "string", "enum": ["text", "image", "album", "audio", "video", "file", "location", "contact", "sticker", "system"] },
+        "text": { "type": "string", "maxLength": 2000 },
+        "mediaData": { "type": "string", "maxLength": 680000 },
+        "mediaMeta": { "type": "object" },
+        "mentions": { "type": "array" },
+        "forwarded": { "type": "boolean" },
+        "replyTo": { "type": "object" },
+        "reactions": { "type": "object" },
+        "editedAt": { "type": "string", "format": "date-time" },
+        "deletedForEveryone": { "type": "boolean" },
+        "deletedFor": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderHash", "senderName", "msgType", "text", "createdAt"]
+    },
+    "GroupJoinRequest": {
+      "title": "GroupJoinRequest",
+      "description": "Pending, approved, or rejected join request submitted via a group invite code when requireJoinApproval is enabled.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "requesterHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "inviteCode": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedByHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "reviewedByName": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "requesterHash", "requesterName", "status", "createdAt"]
+    },
+    "GroupAuditEntry": {
+      "title": "GroupAuditEntry",
+      "description": "Immutable append-only audit log record for administrative changes inside a group.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 48 },
+        "actorHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "targetHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "targetName": { "type": "string", "maxLength": 64 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "action", "actorHash", "actorName", "summary", "createdAt"]
+    },
+    "Channel": {
+      "title": "Channel",
+      "description": "WhatsApp-style broadcast channel with owner publishing, followers, and discovery.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 240 },
+        "avatarDataUrl": { "type": "string", "maxLength": 180000 },
+        "ownerHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "followerHashes": { "type": "array" },
+        "followerCount": { "type": "integer" },
+        "lastPostPreview": { "type": "string", "maxLength": 140 },
+        "lastPostAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "ownerHash", "ownerName", "followerHashes", "followerCount", "lastPostAt", "createdAt", "updatedAt"]
+    },
+    "ChannelPost": {
+      "title": "ChannelPost",
+      "description": "Broadcast update posted by a channel owner with emoji reactions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "channelId": { "type": "string", "maxLength": 128 },
+        "authorHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "kind": { "type": "string", "enum": ["text", "image"] },
+        "text": { "type": "string", "maxLength": 2000 },
+        "imageDataUrl": { "type": "string", "maxLength": 420000 },
+        "reactions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "channelId", "authorHash", "authorName", "kind", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/phones/{phoneHash}": {
+      "schema": { "$ref": "#/entities/PhoneAccount" },
+      "description": "Exact-lookup SHA-256 phone account with public key, profile metadata, presence, privacy settings, and secret-code-wrapped private key. Listing disabled."
+    },
+    "/phones/{phoneHash}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/DeviceSession" },
+      "description": "Device/browser session records for session management and remote revocation."
+    },
+    "/conversations/{convId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Conversation metadata linking 1 or 2 phone hashes, keys, delivery/read/typing/recording timestamps, pinned IDs, and block state."
+    },
+    "/conversations/{convId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/EncryptedMessage" },
+      "description": "Subcollection of E2EE text, image, audio, video, file, and album payloads with edit, delete-for-me, timed delete-for-everyone, and listened states."
+    },
+    "/conversations/{convId}/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSignal" },
+      "description": "Subcollection of E2EE WebRTC call signaling sessions and call log records."
+    },
+    "/conversations/{convId}/calls/{callId}/candidates/{candId}": {
+      "schema": { "$ref": "#/entities/IceCandidate" },
+      "description": "Subcollection of E2EE WebRTC ICE candidates."
+    },
+    "/phones/{phoneHash}/statusMeta/{metaId}": {
+      "schema": { "$ref": "#/entities/StatusSeenMeta" },
+      "description": "Cross-device sync state for statuses viewed by this account (respects disabled read receipts without exposing views to status owners)."
+    },
+    "/phones/{phoneHash}/contactsMeta/{metaId}": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "enum": ["sync"] },
+          "phoneHash": { "type": "string" },
+          "ciphertext": { "type": "string" },
+          "iv": { "type": "string" },
+          "version": { "type": "integer", "enum": [1] },
+          "updatedAt": { "type": "timestamp" }
+        },
+        "required": ["id", "phoneHash", "ciphertext", "iv", "version", "updatedAt"]
+      },
+      "description": "End-to-end encrypted cross-device backup of the account's saved contacts, local aliases, favorites, and deletion tombstones (zero plaintext names or numbers stored on server)."
+    },
+    "/statuses/{statusId}": {
+      "schema": { "$ref": "#/entities/StatusUpdate" },
+      "description": "24-hour WhatsApp-style text, image, and video status updates with privacy audience snapshots."
+    },
+    "/statuses/{statusId}/views/{viewerHash}": {
+      "schema": { "$ref": "#/entities/StatusView" },
+      "description": "Idempotent view receipts for a status update (keyed by viewerHash)."
+    },
+    "/statuses/{statusId}/reactions/{reactorHash}": {
+      "schema": { "$ref": "#/entities/StatusReaction" },
+      "description": "Idempotent private emoji reactions for a status update (keyed by reactorHash)."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/Group" },
+      "description": "Multi-member WhatsApp-style group chats."
+    },
+    "/groups/{groupId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/GroupMessage" },
+      "description": "Messages inside a group chat (non-E2EE structured documents; 1:1 messages remain E2EE)."
+    },
+    "/groups/{groupId}/joinRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/GroupJoinRequest" },
+      "description": "Join approval requests submitted via invite code when requireJoinApproval is enabled."
+    },
+    "/groups/{groupId}/auditLog/{entryId}": {
+      "schema": { "$ref": "#/entities/GroupAuditEntry" },
+      "description": "Immutable append-only administrative audit log inside a group."
+    },
+    "/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/Channel" },
+      "description": "Public WhatsApp-style broadcast channels."
+    },
+    "/channels/{channelId}/posts/{postId}": {
+      "schema": { "$ref": "#/entities/ChannelPost" },
+      "description": "Broadcast posts published by channel owners."
+    }
+  }
+}

@@ -1,0 +1,984 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Global Validation Primitives
+    // ------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPhoneHash(hash) {
+      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidPrivacySettings(ps) {
+      return ps is map
+        && ps.keys().hasOnly(['lastSeen', 'avatar', 'bio'])
+        && (!('lastSeen' in ps) || ps.lastSeen in ['everyone', 'contacts', 'nobody'])
+        && (!('avatar' in ps) || ps.avatar in ['everyone', 'contacts', 'nobody'])
+        && (!('bio' in ps) || ps.bio in ['everyone', 'contacts', 'nobody']);
+    }
+
+    // ------------------------------------------------------------------
+    // Entity Validation Blueprints (no existing()/diff() inside helpers)
+    // ------------------------------------------------------------------
+    function isValidPhoneAccount(data, phoneHashId) {
+      return data.keys().hasAll([
+          'phoneHash', 'displayName', 'publicKeySpki', 'keyFingerprint',
+          'pinHash', 'pinSalt', 'pinIterations',
+          'wrappedPrivateKey', 'wrapIv', 'wrapSalt',
+          'triggerMode', 'autoLockMinutes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'phoneHash', 'displayName', 'publicKeySpki', 'keyFingerprint',
+          'pinHash', 'pinSalt', 'pinIterations',
+          'wrappedPrivateKey', 'wrapIv', 'wrapSalt',
+          'triggerMode', 'autoLockMinutes',
+          'bio', 'avatarDataUrl', 'isOnline', 'lastActiveAt', 'privacySettings',
+          'createdAt', 'updatedAt'
+        ])
+        && data.phoneHash == phoneHashId
+        && isValidPhoneHash(data.phoneHash)
+        && isValidString(data.displayName, 1, 64)
+        && isValidString(data.publicKeySpki, 40, 1024)
+        && isValidString(data.keyFingerprint, 8, 64)
+        && isValidString(data.pinHash, 20, 128)
+        && isValidString(data.pinSalt, 12, 64)
+        && data.pinIterations is int && data.pinIterations >= 100000 && data.pinIterations <= 500000
+        && isValidString(data.wrappedPrivateKey, 20, 4096)
+        && isValidString(data.wrapIv, 12, 64)
+        && isValidString(data.wrapSalt, 12, 64)
+        && data.triggerMode in ['equals', 'double_equals']
+        && data.autoLockMinutes is int && data.autoLockMinutes >= 0 && data.autoLockMinutes <= 60
+        && (!('bio' in data) || isValidString(data.bio, 0, 180))
+        && (!('avatarDataUrl' in data) || isValidString(data.avatarDataUrl, 0, 180000))
+        && (!('isOnline' in data) || data.isOnline is bool)
+        && (!('lastActiveAt' in data) || data.lastActiveAt is timestamp)
+        && (!('privacySettings' in data) || isValidPrivacySettings(data.privacySettings))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDeviceSession(data, sessionId) {
+      return data.keys().hasAll(['id', 'deviceLabel', 'revoked', 'createdAt', 'lastSeenAt'])
+        && data.keys().hasOnly(['id', 'deviceLabel', 'revoked', 'createdAt', 'lastSeenAt'])
+        && data.id == sessionId
+        && isValidId(data.id)
+        && isValidString(data.deviceLabel, 1, 100)
+        && data.revoked is bool
+        && data.createdAt is timestamp
+        && data.lastSeenAt is timestamp;
+    }
+
+    function isValidConversation(data, convId) {
+      return data.keys().hasAll([
+          'id', 'members', 'isSelf',
+          'aPhoneHash', 'aName', 'aPublicKey', 'aFingerprint',
+          'bPhoneHash', 'bName', 'bPublicKey', 'bFingerprint',
+          'lastSenderHash', 'lastMessageAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'members', 'isSelf',
+          'aPhoneHash', 'aName', 'aPublicKey', 'aFingerprint',
+          'bPhoneHash', 'bName', 'bPublicKey', 'bFingerprint',
+          'lastSenderHash', 'lastMessageAt',
+          'aLastDeliveredAt', 'bLastDeliveredAt',
+          'aLastReadAt', 'bLastReadAt',
+          'aTypingAt', 'bTypingAt',
+          'aRecordingAt', 'bRecordingAt',
+          'pinnedMessageIds', 'blockedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == convId
+        && isValidId(data.id)
+        && data.members is list
+        && data.members.size() >= 1 && data.members.size() <= 2
+        && isValidPhoneHash(data.members[0])
+        && data.isSelf is bool
+        && isValidPhoneHash(data.aPhoneHash)
+        && isValidString(data.aName, 1, 64)
+        && isValidString(data.aPublicKey, 40, 1024)
+        && isValidString(data.aFingerprint, 8, 64)
+        && isValidPhoneHash(data.bPhoneHash)
+        && isValidString(data.bName, 1, 64)
+        && isValidString(data.bPublicKey, 40, 1024)
+        && isValidString(data.bFingerprint, 8, 64)
+        && (
+          (data.isSelf == true
+            && data.members.size() == 1
+            && data.aPhoneHash == data.bPhoneHash
+            && data.members[0] == data.aPhoneHash)
+          || (data.isSelf == false
+            && data.members.size() == 2
+            && isValidPhoneHash(data.members[1])
+            && data.aPhoneHash != data.bPhoneHash
+            && data.aPhoneHash in data.members
+            && data.bPhoneHash in data.members)
+        )
+        && isValidPhoneHash(data.lastSenderHash)
+        && data.lastSenderHash in data.members
+        && data.lastMessageAt is timestamp
+        && (!('aLastDeliveredAt' in data) || data.aLastDeliveredAt is timestamp)
+        && (!('bLastDeliveredAt' in data) || data.bLastDeliveredAt is timestamp)
+        && (!('aLastReadAt' in data) || data.aLastReadAt is timestamp)
+        && (!('bLastReadAt' in data) || data.bLastReadAt is timestamp)
+        && (!('aTypingAt' in data) || data.aTypingAt is timestamp)
+        && (!('bTypingAt' in data) || data.bTypingAt is timestamp)
+        && (!('aRecordingAt' in data) || data.aRecordingAt is timestamp)
+        && (!('bRecordingAt' in data) || data.bRecordingAt is timestamp)
+        && (!('pinnedMessageIds' in data) || (data.pinnedMessageIds is list && data.pinnedMessageIds.size() <= 5))
+        && (!('blockedBy' in data) || (data.blockedBy is list && data.blockedBy.size() <= 2))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data, msgId) {
+      return data.keys().hasAll(['id', 'senderHash', 'ciphertext', 'iv', 'msgType', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'senderHash', 'ciphertext', 'iv', 'msgType', 'createdAt',
+          'reactions', 'editedAt', 'deletedForEveryone', 'deletedFor', 'listenedBy'
+        ])
+        && data.id == msgId
+        && isValidId(data.id)
+        && isValidPhoneHash(data.senderHash)
+        && isValidString(data.ciphertext, 1, 750000)
+        && isValidString(data.iv, 12, 64)
+        && data.msgType in ['text', 'image', 'audio', 'video', 'file', 'album', 'contact', 'location', 'sticker']
+        && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 2))
+        && (!('editedAt' in data) || data.editedAt is timestamp)
+        && (!('deletedForEveryone' in data) || data.deletedForEveryone is bool)
+        && (!('deletedFor' in data) || (data.deletedFor is list && data.deletedFor.size() <= 2))
+        && (!('listenedBy' in data) || (data.listenedBy is list && data.listenedBy.size() <= 2))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCallSignal(data, convId, callId) {
+      return data.keys().hasAll([
+          'id', 'convId', 'callerHash', 'calleeHash',
+          'callType', 'status', 'offerCiphertext', 'offerIv',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'convId', 'callerHash', 'calleeHash',
+          'callType', 'status', 'offerCiphertext', 'offerIv',
+          'answerCiphertext', 'answerIv', 'endedByHash', 'durationSec',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == callId
+        && data.convId == convId
+        && isValidId(data.id)
+        && isValidId(data.convId)
+        && isValidPhoneHash(data.callerHash)
+        && isValidPhoneHash(data.calleeHash)
+        && data.callerHash != data.calleeHash
+        && data.callType in ['audio', 'video']
+        && data.status in ['ringing', 'accepted', 'rejected', 'ended', 'missed']
+        && isValidString(data.offerCiphertext, 10, 64000)
+        && isValidString(data.offerIv, 12, 64)
+        && (!('answerCiphertext' in data) || isValidString(data.answerCiphertext, 10, 64000))
+        && (!('answerIv' in data) || isValidString(data.answerIv, 12, 64))
+        && (!('endedByHash' in data) || isValidPhoneHash(data.endedByHash))
+        && (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 86400))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIceCandidate(data, candId) {
+      return data.keys().hasAll(['id', 'senderHash', 'role', 'ciphertext', 'iv', 'createdAt'])
+        && data.keys().hasOnly(['id', 'senderHash', 'role', 'ciphertext', 'iv', 'createdAt'])
+        && data.id == candId
+        && isValidId(data.id)
+        && isValidPhoneHash(data.senderHash)
+        && data.role in ['caller', 'callee']
+        && isValidString(data.ciphertext, 4, 8000)
+        && isValidString(data.iv, 12, 64)
+        && data.createdAt is timestamp;
+    }
+
+    function phoneMatchesCard(phoneHash, pubKey, fingerprint) {
+      let card = get(/databases/$(database)/documents/phones/$(phoneHash)).data;
+      return card.publicKeySpki == pubKey && card.keyFingerprint == fingerprint;
+    }
+
+    function parentConvExists(convId) {
+      return exists(/databases/$(database)/documents/conversations/$(convId));
+    }
+
+    function isMemberOfConv(convId, senderHash) {
+      return senderHash in get(/databases/$(database)/documents/conversations/$(convId)).data.members;
+    }
+
+    function isConvNotBlocked(convId) {
+      let conv = get(/databases/$(database)/documents/conversations/$(convId)).data;
+      return !('blockedBy' in conv) || conv.blockedBy.size() == 0;
+    }
+
+    // ------------------------------------------------------------------
+    // /phones/{phoneHash} — Exact lookup SHA-256 phone account (no list)
+    // ------------------------------------------------------------------
+    match /phones/{phoneHash} {
+      allow get: if isValidPhoneHash(phoneHash);
+      allow list: if false;
+      allow create: if isValidPhoneHash(phoneHash)
+        && isValidPhoneAccount(incoming(), phoneHash)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidPhoneHash(phoneHash)
+        && isValidPhoneAccount(incoming(), phoneHash)
+        && incoming().phoneHash == existing().phoneHash
+        && incoming().publicKeySpki == existing().publicKeySpki
+        && incoming().keyFingerprint == existing().keyFingerprint
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'pinHash', 'pinSalt', 'pinIterations',
+          'wrappedPrivateKey', 'wrapIv', 'wrapSalt',
+          'triggerMode', 'autoLockMinutes',
+          'bio', 'avatarDataUrl', 'isOnline', 'lastActiveAt', 'privacySettings',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+
+      // Device / session tracking per phone account
+      match /sessions/{sessionId} {
+        allow get: if isValidPhoneHash(phoneHash) && isValidId(sessionId);
+        allow list: if isValidPhoneHash(phoneHash) && request.query.limit != null && request.query.limit <= 20;
+        allow create: if isValidPhoneHash(phoneHash)
+          && isValidId(sessionId)
+          && isValidDeviceSession(incoming(), sessionId)
+          && incoming().createdAt == request.time
+          && incoming().lastSeenAt == request.time;
+        allow update: if isValidPhoneHash(phoneHash)
+          && isValidId(sessionId)
+          && isValidDeviceSession(incoming(), sessionId)
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().lastSeenAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['deviceLabel', 'revoked', 'lastSeenAt']);
+        allow delete: if isValidPhoneHash(phoneHash) && isValidId(sessionId);
+      }
+
+      // Cross-device sync of statuses viewed by this account
+      match /statusMeta/{metaId} {
+        allow get: if isValidPhoneHash(phoneHash) && metaId == 'seen';
+        allow list: if false;
+        allow create: if isValidPhoneHash(phoneHash)
+          && metaId == 'seen'
+          && incoming().keys().hasAll(['id', 'phoneHash', 'viewedMap', 'updatedAt'])
+          && incoming().keys().hasOnly(['id', 'phoneHash', 'viewedMap', 'updatedAt'])
+          && incoming().id == 'seen'
+          && incoming().phoneHash == phoneHash
+          && incoming().viewedMap is map
+          && incoming().viewedMap.size() <= 300
+          && incoming().updatedAt == request.time;
+        allow update: if isValidPhoneHash(phoneHash)
+          && metaId == 'seen'
+          && incoming().keys().hasAll(['id', 'phoneHash', 'viewedMap', 'updatedAt'])
+          && incoming().keys().hasOnly(['id', 'phoneHash', 'viewedMap', 'updatedAt'])
+          && incoming().id == existing().id
+          && incoming().phoneHash == existing().phoneHash
+          && incoming().viewedMap is map
+          && incoming().viewedMap.size() <= 300
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+
+      // Cross-device E2EE contacts backup (AES-GCM ciphertext encrypted with owner's vault key)
+      // Note: custom phoneHash accounts do not use Firebase Auth (request.auth == null),
+      // so ownership cannot be verified cryptographically inside Firestore rules.
+      match /contactsMeta/{metaId} {
+        allow get: if isValidPhoneHash(phoneHash) && metaId == 'sync';
+        allow list: if false;
+        allow create: if isValidPhoneHash(phoneHash)
+          && metaId == 'sync'
+          && exists(/databases/$(database)/documents/phones/$(phoneHash))
+          && incoming().keys().hasAll(['id', 'phoneHash', 'ciphertext', 'iv', 'version', 'updatedAt'])
+          && incoming().keys().hasOnly(['id', 'phoneHash', 'ciphertext', 'iv', 'version', 'updatedAt'])
+          && incoming().id == 'sync'
+          && incoming().phoneHash == phoneHash
+          && isValidString(incoming().ciphertext, 16, 480000)
+          && isValidString(incoming().iv, 12, 64)
+          && incoming().version is int && incoming().version == 1
+          && incoming().updatedAt == request.time;
+        allow update: if isValidPhoneHash(phoneHash)
+          && metaId == 'sync'
+          && incoming().keys().hasAll(['id', 'phoneHash', 'ciphertext', 'iv', 'version', 'updatedAt'])
+          && incoming().keys().hasOnly(['id', 'phoneHash', 'ciphertext', 'iv', 'version', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['ciphertext', 'iv', 'updatedAt'])
+          && incoming().id == existing().id
+          && incoming().phoneHash == existing().phoneHash
+          && isValidString(incoming().ciphertext, 16, 480000)
+          && isValidString(incoming().iv, 12, 64)
+          && incoming().version is int && incoming().version == 1
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // /conversations/{convId} — E2EE Conversation Metadata (hashed IDs only)
+    // ------------------------------------------------------------------
+    match /conversations/{convId} {
+      allow get: if isValidId(convId);
+      allow list: if request.query.limit != null && request.query.limit <= 100;
+      allow create: if isValidId(convId)
+        && isValidConversation(incoming(), convId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastMessageAt == request.time
+        && phoneMatchesCard(incoming().aPhoneHash, incoming().aPublicKey, incoming().aFingerprint)
+        && phoneMatchesCard(incoming().bPhoneHash, incoming().bPublicKey, incoming().bFingerprint);
+      allow update: if isValidId(convId)
+        && isValidConversation(incoming(), convId)
+        && incoming().id == existing().id
+        && incoming().isSelf == existing().isSelf
+        && incoming().members == existing().members
+        && incoming().aPhoneHash == existing().aPhoneHash
+        && incoming().bPhoneHash == existing().bPhoneHash
+        && incoming().aPublicKey == existing().aPublicKey
+        && incoming().bPublicKey == existing().bPublicKey
+        && incoming().aFingerprint == existing().aFingerprint
+        && incoming().bFingerprint == existing().bFingerprint
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().lastSenderHash in existing().members
+            && incoming().lastMessageAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastSenderHash', 'lastMessageAt', 'updatedAt']))
+          || incoming().diff(existing()).affectedKeys().hasOnly(['aName', 'bName', 'updatedAt'])
+          || (incoming().aLastDeliveredAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['aLastDeliveredAt', 'updatedAt']))
+          || (incoming().bLastDeliveredAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bLastDeliveredAt', 'updatedAt']))
+          || (incoming().aLastReadAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['aLastReadAt', 'updatedAt']))
+          || (incoming().bLastReadAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bLastReadAt', 'updatedAt']))
+          || incoming().diff(existing()).affectedKeys().hasOnly(['aTypingAt', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['bTypingAt', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['aRecordingAt', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['bRecordingAt', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['pinnedMessageIds', 'updatedAt'])
+          || (incoming().diff(existing()).affectedKeys().hasOnly(['blockedBy', 'updatedAt'])
+            && incoming().blockedBy.hasOnly(existing().members))
+        );
+      allow delete: if false;
+
+      // /conversations/{convId}/messages/{messageId} — Master-gated E2EE messages
+      match /messages/{messageId} {
+        allow get: if isValidId(convId) && isValidId(messageId) && parentConvExists(convId);
+        allow list: if isValidId(convId) && request.query.limit != null && request.query.limit <= 250 && parentConvExists(convId);
+        allow create: if isValidId(convId)
+          && isValidId(messageId)
+          && isValidMessage(incoming(), messageId)
+          && !('reactions' in incoming())
+          && !('editedAt' in incoming())
+          && !('deletedForEveryone' in incoming())
+          && !('deletedFor' in incoming())
+          && !('listenedBy' in incoming())
+          && incoming().createdAt == request.time
+          && isMemberOfConv(convId, incoming().senderHash)
+          && isConvNotBlocked(convId);
+        allow update: if isValidId(convId)
+          && isValidId(messageId)
+          && parentConvExists(convId)
+          && isValidMessage(incoming(), messageId)
+          && incoming().id == existing().id
+          && incoming().senderHash == existing().senderHash
+          && incoming().msgType == existing().msgType
+          && incoming().createdAt == existing().createdAt
+          && (
+            // Reactions (E2EE per member)
+            (incoming().ciphertext == existing().ciphertext
+              && incoming().iv == existing().iv
+              && incoming().diff(existing()).affectedKeys().hasOnly(['reactions'])
+              && ('reactions' in incoming())
+              && incoming().reactions.keys().hasOnly(
+                get(/databases/$(database)/documents/conversations/$(convId)).data.members
+              ))
+            // Edit text message within 1 hour (if not deleted for everyone)
+            || (existing().msgType == 'text'
+              && !('deletedForEveryone' in existing() && existing().deletedForEveryone == true)
+              && incoming().editedAt == request.time
+              && request.time <= existing().createdAt + duration.value(1, 'h')
+              && incoming().diff(existing()).affectedKeys().hasOnly(['ciphertext', 'iv', 'editedAt']))
+            // Delete for everyone within 1 hour (tombstone replaces ciphertext)
+            || (!('deletedForEveryone' in existing() && existing().deletedForEveryone == true)
+              && incoming().deletedForEveryone == true
+              && request.time <= existing().createdAt + duration.value(1, 'h')
+              && incoming().diff(existing()).affectedKeys().hasOnly(['ciphertext', 'iv', 'deletedForEveryone']))
+            // Delete for me (member hash list)
+            || (incoming().ciphertext == existing().ciphertext
+              && incoming().iv == existing().iv
+              && incoming().diff(existing()).affectedKeys().hasOnly(['deletedFor'])
+              && incoming().deletedFor.hasOnly(
+                get(/databases/$(database)/documents/conversations/$(convId)).data.members
+              ))
+            // Audio listened receipt (member hash list)
+            || (existing().msgType == 'audio'
+              && incoming().ciphertext == existing().ciphertext
+              && incoming().iv == existing().iv
+              && incoming().diff(existing()).affectedKeys().hasOnly(['listenedBy'])
+              && incoming().listenedBy.hasOnly(
+                get(/databases/$(database)/documents/conversations/$(convId)).data.members
+              ))
+          );
+        allow delete: if isValidId(convId) && isValidId(messageId) && parentConvExists(convId);
+      }
+
+      // /conversations/{convId}/calls/{callId} — E2EE WebRTC signaling & call log
+      match /calls/{callId} {
+        allow get: if isValidId(convId) && isValidId(callId) && parentConvExists(convId);
+        allow list: if isValidId(convId) && request.query.limit != null && request.query.limit <= 30 && parentConvExists(convId);
+        allow create: if isValidId(convId)
+          && isValidId(callId)
+          && isValidCallSignal(incoming(), convId, callId)
+          && incoming().status == 'ringing'
+          && !('answerCiphertext' in incoming())
+          && !('answerIv' in incoming())
+          && !('endedByHash' in incoming())
+          && !('durationSec' in incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isMemberOfConv(convId, incoming().callerHash)
+          && isMemberOfConv(convId, incoming().calleeHash)
+          && isConvNotBlocked(convId);
+        allow update: if isValidId(convId)
+          && isValidId(callId)
+          && isValidCallSignal(incoming(), convId, callId)
+          && incoming().id == existing().id
+          && incoming().convId == existing().convId
+          && incoming().callerHash == existing().callerHash
+          && incoming().calleeHash == existing().calleeHash
+          && incoming().callType == existing().callType
+          && incoming().offerCiphertext == existing().offerCiphertext
+          && incoming().offerIv == existing().offerIv
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (!('endedByHash' in incoming())
+            || incoming().endedByHash == existing().callerHash
+            || incoming().endedByHash == existing().calleeHash)
+          && (
+            (existing().status == 'ringing'
+              && incoming().status == 'accepted'
+              && !('answerCiphertext' in existing())
+              && 'answerCiphertext' in incoming()
+              && 'answerIv' in incoming()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'answerCiphertext', 'answerIv', 'updatedAt'
+              ]))
+            || (existing().status == 'ringing'
+              && incoming().status in ['rejected', 'ended', 'missed']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'endedByHash', 'updatedAt'
+              ]))
+            || (existing().status == 'accepted'
+              && incoming().status == 'ended'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'endedByHash', 'durationSec', 'updatedAt'
+              ]))
+          );
+        allow delete: if isValidId(convId) && isValidId(callId) && parentConvExists(convId);
+
+        match /candidates/{candId} {
+          allow get: if isValidId(convId) && isValidId(callId) && isValidId(candId) && parentConvExists(convId);
+          allow list: if isValidId(convId) && isValidId(callId) && request.query.limit != null && request.query.limit <= 200 && parentConvExists(convId);
+          allow create: if isValidId(convId)
+            && isValidId(callId)
+            && isValidId(candId)
+            && isValidIceCandidate(incoming(), candId)
+            && incoming().createdAt == request.time
+            && isMemberOfConv(convId, incoming().senderHash);
+          allow update: if false;
+          allow delete: if isValidId(convId) && isValidId(callId) && isValidId(candId) && parentConvExists(convId);
+        }
+      }
+    }
+
+    function isValidStatusUpdate(data, statusId) {
+      return data.keys().hasAll(['id', 'authorHash', 'authorName', 'kind', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'authorHash', 'authorName', 'authorAvatar',
+          'kind', 'text', 'bgColor', 'imageDataUrl',
+          'videoDataUrl', 'videoMime', 'videoDurationSec',
+          'caption', 'privacyMode', 'allowedHashes', 'excludedHashes',
+          'expiresAt', 'createdAt'
+        ])
+        && data.id == statusId
+        && isValidId(data.id)
+        && isValidPhoneHash(data.authorHash)
+        && isValidString(data.authorName, 1, 64)
+        && (!('authorAvatar' in data) || isValidString(data.authorAvatar, 0, 180000))
+        && data.kind in ['text', 'image', 'video']
+        && (!('text' in data) || isValidString(data.text, 0, 400))
+        && (!('bgColor' in data) || isValidString(data.bgColor, 4, 24))
+        && (!('imageDataUrl' in data) || isValidString(data.imageDataUrl, 0, 420000))
+        && (!('videoDataUrl' in data) || isValidString(data.videoDataUrl, 0, 620000))
+        && (!('videoMime' in data) || isValidString(data.videoMime, 1, 48))
+        && (!('videoDurationSec' in data) || (data.videoDurationSec is int && data.videoDurationSec >= 0 && data.videoDurationSec <= 60))
+        && (!('caption' in data) || isValidString(data.caption, 0, 200))
+        && (!('privacyMode' in data) || data.privacyMode in ['contacts', 'except', 'only'])
+        && (!('allowedHashes' in data) || (data.allowedHashes is list && data.allowedHashes.size() <= 200 && (data.allowedHashes.size() == 0 || isValidPhoneHash(data.allowedHashes[0]))))
+        && (!('excludedHashes' in data) || (data.excludedHashes is list && data.excludedHashes.size() <= 200 && (data.excludedHashes.size() == 0 || isValidPhoneHash(data.excludedHashes[0]))))
+        && (!('expiresAt' in data) || data.expiresAt is timestamp)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStatusView(data, statusId, viewerHash) {
+      return data.keys().hasAll(['id', 'statusId', 'viewerHash', 'viewerName', 'viewedAt'])
+        && data.keys().hasOnly(['id', 'statusId', 'viewerHash', 'viewerName', 'viewerAvatar', 'viewedAt'])
+        && data.id == viewerHash
+        && data.viewerHash == viewerHash
+        && data.statusId == statusId
+        && isValidId(statusId)
+        && isValidPhoneHash(viewerHash)
+        && isValidString(data.viewerName, 1, 64)
+        && (!('viewerAvatar' in data) || isValidString(data.viewerAvatar, 0, 180000))
+        && data.viewedAt is timestamp;
+    }
+
+    function isValidStatusReaction(data, statusId, reactorHash) {
+      return data.keys().hasAll(['id', 'statusId', 'reactorHash', 'emoji', 'createdAt'])
+        && data.keys().hasOnly(['id', 'statusId', 'reactorHash', 'emoji', 'createdAt'])
+        && data.id == reactorHash
+        && data.reactorHash == reactorHash
+        && data.statusId == statusId
+        && isValidId(statusId)
+        && isValidPhoneHash(reactorHash)
+        && isValidString(data.emoji, 1, 16)
+        && data.createdAt is timestamp;
+    }
+
+    function parentStatusExists(statusId) {
+      return exists(/databases/$(database)/documents/statuses/$(statusId));
+    }
+
+    // ------------------------------------------------------------------
+    // /statuses/{statusId} — 24h WhatsApp-style Status updates
+    // SECURITY NOTE: This app authenticates via custom SHA-256 phoneHash
+    // accounts without Firebase Auth (request.auth == null). Strict schema,
+    // idempotent doc IDs, size limits, and timestamp checks are enforced here;
+    // audience filtering is enforced in statusService.ts. Cryptographic
+    // per-user read authorization requires adopting Firebase Auth.
+    // ------------------------------------------------------------------
+    match /statuses/{statusId} {
+      allow get: if isValidId(statusId);
+      allow list: if request.query.limit != null && request.query.limit <= 80;
+      allow create: if isValidId(statusId)
+        && isValidStatusUpdate(incoming(), statusId)
+        && ('privacyMode' in incoming())
+        && ('expiresAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().expiresAt > request.time
+        && incoming().expiresAt <= request.time + duration.value(25, 'h');
+      allow update: if false;
+      allow delete: if isValidId(statusId);
+
+      // Idempotent status view receipts (one document per viewerHash)
+      match /views/{viewerHash} {
+        allow get: if isValidId(statusId) && isValidPhoneHash(viewerHash) && parentStatusExists(statusId);
+        allow list: if isValidId(statusId) && request.query.limit != null && request.query.limit <= 200 && parentStatusExists(statusId);
+        allow create: if isValidId(statusId)
+          && isValidPhoneHash(viewerHash)
+          && parentStatusExists(statusId)
+          && isValidStatusView(incoming(), statusId, viewerHash)
+          && incoming().viewedAt == request.time;
+        allow update: if isValidId(statusId)
+          && isValidPhoneHash(viewerHash)
+          && parentStatusExists(statusId)
+          && isValidStatusView(incoming(), statusId, viewerHash)
+          && incoming().id == existing().id
+          && incoming().statusId == existing().statusId
+          && incoming().viewerHash == existing().viewerHash
+          && incoming().viewedAt == existing().viewedAt;
+        allow delete: if false;
+      }
+
+      // Idempotent private status reactions (one document per reactorHash)
+      match /reactions/{reactorHash} {
+        allow get: if isValidId(statusId) && isValidPhoneHash(reactorHash) && parentStatusExists(statusId);
+        allow list: if isValidId(statusId) && request.query.limit != null && request.query.limit <= 200 && parentStatusExists(statusId);
+        allow create: if isValidId(statusId)
+          && isValidPhoneHash(reactorHash)
+          && parentStatusExists(statusId)
+          && isValidStatusReaction(incoming(), statusId, reactorHash)
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(statusId)
+          && isValidPhoneHash(reactorHash)
+          && parentStatusExists(statusId)
+          && isValidStatusReaction(incoming(), statusId, reactorHash)
+          && incoming().id == existing().id
+          && incoming().statusId == existing().statusId
+          && incoming().reactorHash == existing().reactorHash
+          && incoming().createdAt == request.time;
+        allow delete: if isValidId(statusId) && isValidPhoneHash(reactorHash) && parentStatusExists(statusId);
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // /groups/{groupId} — WhatsApp-style Multi-Member Groups
+    // SECURITY NOTE: This app authenticates via custom SHA-256 phoneHash
+    // accounts without Firebase Auth (request.auth == null). Rules below
+    // enforce strict schema, immutability, membership, role/permission
+    // invariants, and affectedKeys allowlists against the group document.
+    // Cryptographic identity authentication requires adopting Firebase Auth.
+    // ------------------------------------------------------------------
+    function isValidGroup(data, groupId) {
+      return data.keys().hasAll([
+          'id', 'name', 'adminHashes', 'memberHashes', 'membersMap',
+          'lastSenderHash', 'lastMessageAt', 'createdByHash', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'description', 'avatarDataUrl',
+          'adminHashes', 'memberHashes', 'membersMap',
+          'onlyAdminsSend', 'onlyAdminsEditInfo',
+          'onlyAdminsAddMembers', 'requireJoinApproval', 'onlyAdminsPin',
+          'pinnedMessageIds', 'inviteCode', 'inviteEnabled',
+          'memberLastReadMap',
+          'lastSenderHash', 'lastSenderName', 'lastPreview', 'lastMessageAt',
+          'typingMap', 'recordingMap',
+          'createdByHash', 'createdAt', 'updatedAt'
+        ])
+        && data.id == groupId
+        && isValidId(data.id)
+        && isValidString(data.name, 1, 64)
+        && (!('description' in data) || isValidString(data.description, 0, 200))
+        && (!('avatarDataUrl' in data) || isValidString(data.avatarDataUrl, 0, 180000))
+        && data.adminHashes is list && data.adminHashes.size() >= 1 && data.adminHashes.size() <= 50
+        && data.adminHashes[0] is string
+        && data.memberHashes is list && data.memberHashes.size() >= 1 && data.memberHashes.size() <= 50
+        && data.memberHashes[0] is string
+        && data.membersMap is map && data.membersMap.size() <= 50
+        && (!('onlyAdminsSend' in data) || data.onlyAdminsSend is bool)
+        && (!('onlyAdminsEditInfo' in data) || data.onlyAdminsEditInfo is bool)
+        && (!('onlyAdminsAddMembers' in data) || data.onlyAdminsAddMembers is bool)
+        && (!('requireJoinApproval' in data) || data.requireJoinApproval is bool)
+        && (!('onlyAdminsPin' in data) || data.onlyAdminsPin is bool)
+        && (!('pinnedMessageIds' in data) || (data.pinnedMessageIds is list && data.pinnedMessageIds.size() <= 5))
+        && (!('inviteCode' in data) || (data.inviteCode is string && data.inviteCode.matches('^[a-zA-Z0-9_\\-]{8,32}$')))
+        && (!('inviteEnabled' in data) || data.inviteEnabled is bool)
+        && (!('memberLastReadMap' in data) || (data.memberLastReadMap is map && data.memberLastReadMap.size() <= 50))
+        && isValidPhoneHash(data.lastSenderHash)
+        && (!('lastSenderName' in data) || isValidString(data.lastSenderName, 0, 64))
+        && (!('lastPreview' in data) || isValidString(data.lastPreview, 0, 140))
+        && data.lastMessageAt is timestamp
+        && (!('typingMap' in data) || (data.typingMap is map && data.typingMap.size() <= 50))
+        && (!('recordingMap' in data) || (data.recordingMap is map && data.recordingMap.size() <= 50))
+        && isValidPhoneHash(data.createdByHash)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGroupMessage(data, msgId) {
+      return data.keys().hasAll(['id', 'senderHash', 'senderName', 'msgType', 'text', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'senderHash', 'senderName', 'msgType', 'text', 'mediaData',
+          'mediaMeta', 'mentions', 'forwarded',
+          'replyTo', 'reactions', 'editedAt', 'deletedForEveryone', 'deletedFor', 'createdAt'
+        ])
+        && data.id == msgId
+        && isValidId(data.id)
+        && isValidPhoneHash(data.senderHash)
+        && isValidString(data.senderName, 1, 64)
+        && data.msgType in ['text', 'image', 'album', 'audio', 'video', 'file', 'location', 'contact', 'sticker', 'system']
+        && isValidString(data.text, 0, 2000)
+        && (!('mediaData' in data) || isValidString(data.mediaData, 0, 680000))
+        && (!('mediaMeta' in data) || (data.mediaMeta is map && data.mediaMeta.size() <= 10))
+        && (!('mentions' in data) || (data.mentions is list && data.mentions.size() <= 20))
+        && (!('forwarded' in data) || data.forwarded is bool)
+        && (!('replyTo' in data) || data.replyTo is map)
+        && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 50))
+        && (!('editedAt' in data) || data.editedAt is timestamp)
+        && (!('deletedForEveryone' in data) || data.deletedForEveryone is bool)
+        && (!('deletedFor' in data) || (data.deletedFor is list && data.deletedFor.size() <= 50))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGroupJoinRequest(data, reqId) {
+      return data.keys().hasAll(['id', 'requesterHash', 'requesterName', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'requesterHash', 'requesterName', 'inviteCode',
+          'status', 'reviewedByHash', 'reviewedByName', 'createdAt', 'reviewedAt'
+        ])
+        && data.id == reqId
+        && isValidId(data.id)
+        && isValidPhoneHash(data.requesterHash)
+        && isValidString(data.requesterName, 1, 64)
+        && (!('inviteCode' in data) || (data.inviteCode is string && data.inviteCode.size() <= 32))
+        && data.status in ['pending', 'approved', 'rejected']
+        && (!('reviewedByHash' in data) || isValidPhoneHash(data.reviewedByHash))
+        && (!('reviewedByName' in data) || isValidString(data.reviewedByName, 1, 64))
+        && data.createdAt is timestamp
+        && (!('reviewedAt' in data) || data.reviewedAt is timestamp);
+    }
+
+    function isValidGroupAuditEntry(data, entryId) {
+      return data.keys().hasAll(['id', 'action', 'actorHash', 'actorName', 'summary', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'action', 'actorHash', 'actorName',
+          'targetHash', 'targetName', 'summary', 'createdAt'
+        ])
+        && data.id == entryId
+        && isValidId(data.id)
+        && isValidString(data.action, 1, 48)
+        && isValidPhoneHash(data.actorHash)
+        && isValidString(data.actorName, 1, 64)
+        && (!('targetHash' in data) || isValidPhoneHash(data.targetHash))
+        && (!('targetName' in data) || isValidString(data.targetName, 1, 64))
+        && isValidString(data.summary, 1, 240)
+        && data.createdAt is timestamp;
+    }
+
+    function parentGroupExists(groupId) {
+      return exists(/databases/$(database)/documents/groups/$(groupId));
+    }
+
+    function parentGroupData(groupId) {
+      return get(/databases/$(database)/documents/groups/$(groupId)).data;
+    }
+
+    function parentGroupAfterData(groupId) {
+      return getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+    }
+
+    function parentGroupExistsAfter(groupId) {
+      return existsAfter(/databases/$(database)/documents/groups/$(groupId));
+    }
+
+    function groupSenderAllowed(groupData, senderHash, msgType) {
+      return (senderHash in groupData.memberHashes)
+        && (
+          msgType == 'system'
+          || !('onlyAdminsSend' in groupData && groupData.onlyAdminsSend == true)
+          || (senderHash in groupData.adminHashes)
+        );
+    }
+
+    match /groups/{groupId} {
+      allow get: if isValidId(groupId);
+      allow list: if request.query.limit != null && request.query.limit <= 60;
+      allow create: if isValidId(groupId)
+        && isValidGroup(incoming(), groupId)
+        && (incoming().createdByHash in incoming().adminHashes)
+        && (incoming().createdByHash in incoming().memberHashes)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastMessageAt == request.time;
+      allow update: if isValidId(groupId)
+        && isValidGroup(incoming(), groupId)
+        && incoming().id == existing().id
+        && incoming().createdByHash == existing().createdByHash
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().createdByHash in incoming().adminHashes)
+        && (existing().createdByHash in incoming().memberHashes)
+        && (
+          // Action 1: Typing / recording / read receipt heartbeat
+          incoming().diff(existing()).affectedKeys().hasOnly(['typingMap', 'recordingMap', 'memberLastReadMap', 'updatedAt'])
+          // Action 2: Last message preview metadata (must come from a member)
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastSenderHash', 'lastSenderName', 'lastPreview', 'lastMessageAt', 'updatedAt'])
+            && (incoming().lastSenderHash in existing().memberHashes)
+          )
+          // Action 3: Pin/unpin message banner
+          || incoming().diff(existing()).affectedKeys().hasOnly(['pinnedMessageIds', 'lastPreview', 'lastMessageAt', 'updatedAt'])
+          // Action 4: Group info edits (name / description / avatar)
+          || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'avatarDataUrl', 'lastPreview', 'lastMessageAt', 'updatedAt'])
+          // Action 5: Member join / add / remove / leave
+          || incoming().diff(existing()).affectedKeys().hasOnly(['memberHashes', 'adminHashes', 'membersMap', 'lastSenderHash', 'lastSenderName', 'lastPreview', 'lastMessageAt', 'updatedAt'])
+          // Action 6: Admin role promotion / demotion (owner remains admin)
+          || incoming().diff(existing()).affectedKeys().hasOnly(['adminHashes', 'lastPreview', 'lastMessageAt', 'updatedAt'])
+          // Action 7: Permissions & invite code settings
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'onlyAdminsSend', 'onlyAdminsEditInfo', 'onlyAdminsAddMembers',
+            'requireJoinApproval', 'onlyAdminsPin',
+            'inviteCode', 'inviteEnabled',
+            'lastPreview', 'lastMessageAt', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(groupId);
+
+      match /messages/{messageId} {
+        allow get: if isValidId(groupId) && isValidId(messageId) && parentGroupExists(groupId);
+        allow list: if isValidId(groupId) && request.query.limit != null && request.query.limit <= 200 && parentGroupExists(groupId);
+        allow create: if isValidId(groupId)
+          && isValidId(messageId)
+          && parentGroupExistsAfter(groupId)
+          && isValidGroupMessage(incoming(), messageId)
+          && incoming().createdAt == request.time
+          && groupSenderAllowed(parentGroupAfterData(groupId), incoming().senderHash, incoming().msgType);
+        allow update: if isValidId(groupId)
+          && isValidId(messageId)
+          && parentGroupExists(groupId)
+          && isValidGroupMessage(incoming(), messageId)
+          && incoming().id == existing().id
+          && incoming().senderHash == existing().senderHash
+          && incoming().createdAt == existing().createdAt
+          && (
+            // Reactions
+            incoming().diff(existing()).affectedKeys().hasOnly(['reactions'])
+            // Delete for me
+            || incoming().diff(existing()).affectedKeys().hasOnly(['deletedFor'])
+            // Edit text within 1 hour window
+            || (
+              incoming().diff(existing()).affectedKeys().hasOnly(['text', 'editedAt', 'mentions'])
+              && incoming().editedAt == request.time
+              && existing().msgType == 'text'
+              && request.time < existing().createdAt + duration.value(1, 'h')
+            )
+            // Delete for everyone
+            || (
+              incoming().diff(existing()).affectedKeys().hasOnly(['text', 'mediaData', 'mediaMeta', 'deletedForEveryone'])
+              && incoming().deletedForEveryone == true
+              && incoming().text == ''
+            )
+          );
+        allow delete: if isValidId(groupId) && isValidId(messageId) && parentGroupExists(groupId);
+      }
+
+      match /joinRequests/{reqId} {
+        allow get: if isValidId(groupId) && isValidId(reqId) && parentGroupExists(groupId);
+        allow list: if isValidId(groupId) && request.query.limit != null && request.query.limit <= 50 && parentGroupExists(groupId);
+        allow create: if isValidId(groupId)
+          && isValidId(reqId)
+          && parentGroupExists(groupId)
+          && isValidGroupJoinRequest(incoming(), reqId)
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time
+          && parentGroupData(groupId).inviteEnabled == true
+          && incoming().inviteCode == parentGroupData(groupId).inviteCode;
+        allow update: if isValidId(groupId)
+          && isValidId(reqId)
+          && parentGroupExists(groupId)
+          && isValidGroupJoinRequest(incoming(), reqId)
+          && incoming().id == existing().id
+          && incoming().requesterHash == existing().requesterHash
+          && incoming().createdAt == existing().createdAt
+          && existing().status == 'pending'
+          && incoming().status in ['approved', 'rejected']
+          && incoming().reviewedAt == request.time
+          && (incoming().reviewedByHash in parentGroupData(groupId).adminHashes)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByHash', 'reviewedByName', 'reviewedAt']);
+        allow delete: if isValidId(groupId) && isValidId(reqId) && parentGroupExists(groupId);
+      }
+
+      match /auditLog/{entryId} {
+        allow get: if isValidId(groupId) && isValidId(entryId) && parentGroupExists(groupId);
+        allow list: if isValidId(groupId) && request.query.limit != null && request.query.limit <= 100 && parentGroupExists(groupId);
+        allow create: if isValidId(groupId)
+          && isValidId(entryId)
+          && parentGroupExistsAfter(groupId)
+          && isValidGroupAuditEntry(incoming(), entryId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // /channels/{channelId} — WhatsApp-style Broadcast Channels
+    // ------------------------------------------------------------------
+    function isValidChannel(data, channelId) {
+      return data.keys().hasAll([
+          'id', 'name', 'ownerHash', 'ownerName',
+          'followerHashes', 'followerCount', 'lastPostAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'description', 'avatarDataUrl',
+          'ownerHash', 'ownerName', 'followerHashes', 'followerCount',
+          'lastPostPreview', 'lastPostAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == channelId
+        && isValidId(data.id)
+        && isValidString(data.name, 1, 64)
+        && (!('description' in data) || isValidString(data.description, 0, 240))
+        && (!('avatarDataUrl' in data) || isValidString(data.avatarDataUrl, 0, 180000))
+        && isValidPhoneHash(data.ownerHash)
+        && isValidString(data.ownerName, 1, 64)
+        && data.followerHashes is list && data.followerHashes.size() <= 500
+        && data.followerCount is int && data.followerCount >= 0 && data.followerCount <= 100000
+        && (!('lastPostPreview' in data) || isValidString(data.lastPostPreview, 0, 140))
+        && data.lastPostAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChannelPost(data, channelId, postId) {
+      return data.keys().hasAll(['id', 'channelId', 'authorHash', 'authorName', 'kind', 'text', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'channelId', 'authorHash', 'authorName',
+          'kind', 'text', 'imageDataUrl', 'reactions', 'createdAt'
+        ])
+        && data.id == postId
+        && data.channelId == channelId
+        && isValidId(data.id)
+        && isValidId(data.channelId)
+        && isValidPhoneHash(data.authorHash)
+        && isValidString(data.authorName, 1, 64)
+        && data.kind in ['text', 'image']
+        && isValidString(data.text, 0, 2000)
+        && (!('imageDataUrl' in data) || isValidString(data.imageDataUrl, 0, 420000))
+        && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 500))
+        && data.createdAt is timestamp;
+    }
+
+    function parentChannelExists(channelId) {
+      return exists(/databases/$(database)/documents/channels/$(channelId));
+    }
+
+    match /channels/{channelId} {
+      allow get: if isValidId(channelId);
+      allow list: if request.query.limit != null && request.query.limit <= 60;
+      allow create: if isValidId(channelId)
+        && isValidChannel(incoming(), channelId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastPostAt == request.time;
+      allow update: if isValidId(channelId)
+        && isValidChannel(incoming(), channelId)
+        && incoming().id == existing().id
+        && incoming().ownerHash == existing().ownerHash
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(channelId);
+
+      match /posts/{postId} {
+        allow get: if isValidId(channelId) && isValidId(postId) && parentChannelExists(channelId);
+        allow list: if isValidId(channelId) && request.query.limit != null && request.query.limit <= 100 && parentChannelExists(channelId);
+        allow create: if isValidId(channelId)
+          && isValidId(postId)
+          && parentChannelExists(channelId)
+          && isValidChannelPost(incoming(), channelId, postId)
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(channelId)
+          && isValidId(postId)
+          && parentChannelExists(channelId)
+          && isValidChannelPost(incoming(), channelId, postId)
+          && incoming().id == existing().id
+          && incoming().channelId == existing().channelId
+          && incoming().authorHash == existing().authorHash
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(channelId) && isValidId(postId) && parentChannelExists(channelId);
+      }
+    }
+  }
+}

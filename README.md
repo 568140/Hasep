@@ -1,11 +1,21 @@
-<div align="center">
+# آلة حاسبة (CalcVault) — Android
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+تطبيق أندرويد أصلي مبني باستخدام **Kotlin** و **Jetpack Compose** مع **Material Design 3**، يظهر في الواجهة الرئيسية كآلة حاسبة متكاملة ويفتح عند إدخال الرمز السري مساحة مراسلة مشفّرة من طرف إلى طرف (E2EE) متصلة بقاعدة بيانات Cloud Firestore.
 
-  <h1>Built with AI Studio</h2>
+## المزايا الرئيسية
+- **الآلة الحاسبة المخفية:** واجهة داكنة مطابقة للأصل مع سجل عمليات، ودعم فتح الخزنة بضغطة `=` واحدة أو ضغطتين (`==`)، وقفل تلقائي عند الخمول أو إخفاء التطبيق، وحماية الشاشة (`FLAG_SECURE`) أثناء الفتح.
+- **تشفير طرف لطرف متوافق مع النسخة السابقة:**
+  - ECDH P-256 (`secp256r1`) SPKI / PKCS#8
+  - PBKDF2-HMAC-SHA256 (`210,000` دورة) لتغليف المفتاح الخاص والتحقق من الرمز السري
+  - HKDF-SHA256 (`calc_e2ee_v1:$convId` / `message-encryption-key`)
+  - AES-GCM-256 (IV بطول 12 بايت) للرسائل والصور والملصقات والتفاعلات
+  - أرقام أمان (Safety Numbers) ومفتاح فحص النص المشفر
+- **مساحة المراسلة الكاملة:** محادثات فردية، ملاحظات ذاتية مشفرة، ردود، تعديل وحذف (لديّ / للجميع)، تفاعلات، تثبيت، بحث، أرشفة، كتم، تمييز بنجمة، حظر، وخلفيات دردشة مخصصة.
+- **الحالات والمجموعات والقنوات:** حالات 24 ساعة (نص وصور مع عارض قصص)، مجموعات مع رموز الدعوة، قنوات عامة بمتابعة وتفاعلات، وإدارة جهات الاتصال المحلية.
+- **اختيار الصور بدون أذونات تخزين:** عبر Android Photo Picker (`PickVisualMedia`).
+- **الإعدادات:** الملف الشخصي، الرمز السري والقفل، الخصوصية، المظهر (داكن/فاتح)، الأجهزة المرتبطة، والتخزين.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
-
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+## ملاحظات تقنية هامة
+- تم البناء كـ **Android Native (Kotlin + Jetpack Compose)** لعدم توفر Flutter/Dart SDK في بيئة البناء.
+- يتصل التطبيق بقاعدة البيانات الحالية `ai-studio-5faf5c19-cfb5-473e-a56c-8800d68f185d` داخل المشروع `gen-lang-client-0671437515` عبر `FirebaseOptions` من ملف `app/src/main/res/values/firebase_applet_config.xml`.
+- المكالمات المباشرة عبر WebRTC وإشعارات الدفع الأصلية FCM غير مضمّنة في هذا الإصدار؛ يعرض قسم المكالمات سجل المكالمات المحفوظ في Firestore فقط. لتفعيل FCM لاحقاً يلزم تسجيل الحزمة `com.aistudio.calcvault.krmxvp` يدوياً في Firebase Console وإضافة `google-services.json`.

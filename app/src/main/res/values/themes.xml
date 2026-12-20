@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.CalcVault" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0F1114</item>
+        <item name="android:statusBarColor">#0F1114</item>
+        <item name="android:navigationBarColor">#0F1114</item>
+    </style>
+
+    <style name="Theme.CalcVault.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#0F1114</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.CalcVault</item>
+    </style>
+</resources>
